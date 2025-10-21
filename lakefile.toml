@@ -1,0 +1,23 @@
+name = "SegmentTree"
+version = "0.1.0"
+keywords = ["math"]
+defaultTargets = ["SegmentTree"]
+
+[leanOptions]
+pp.unicode.fun = true # pretty-prints `fun a ↦ b`
+autoImplicit = false
+relaxedAutoImplicit = false
+weak.linter.mathlibStandardSet = true
+maxSynthPendingDepth = 3
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.23.0"
+
+[[require]]
+name = "Loom"
+git = "https://github.com/verse-lab/loom.git"
+
+[[lean_lib]]
+name = "SegmentTree"
