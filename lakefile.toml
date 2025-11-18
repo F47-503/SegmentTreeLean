@@ -18,6 +18,7 @@ rev = "v4.23.0"
 [[require]]
 name = "Loom"
 git = "https://github.com/verse-lab/loom.git"
+rev = "master"
 
 [[lean_lib]]
 name = "SegmentTree"

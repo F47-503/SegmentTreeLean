@@ -1,25 +1,6 @@
 import Mathlib.Algebra.MonoidAlgebra.Basic
 
-
-inductive st : Type → Type where
-| Leaf: {α: Type} → α → Nat → st α
-| Node: {α: Type} → Nat → Nat → Nat → α → st α → st α → st α
-
-variable {α : Type}
-
-def getVal : st α → α
-| .Leaf val _ => val
-| .Node _ _ _ val _ _ => val
-
-def getBnds : st α → Nat × Nat
-| .Leaf _ i => (i, i)
-| .Node l _ r _ _ _ => (l, r)
-
-variable [AddMonoid α]
-
-variable [Inhabited α]
-
-def arrFold (arr : Array α) (l r : Nat) : α :=
+def arrFold {α : Type} (arr : Array α) (l r : Nat) [AddMonoid α] [Inhabited α] : α :=
   if l ≤ r then
     if l < r then
       arr[l]! + arrFold arr (l + 1) r
@@ -29,15 +10,66 @@ def arrFold (arr : Array α) (l r : Nat) : α :=
     0
   termination_by (r - l)
 
-def validTree (arr : Array α) (tree : st α) : Prop :=
- getVal tree = arrFold arr (getBnds tree).1 (getBnds tree).2 ∧
+def arrUpdate {α β : Type} (arr : Array α) (cur r : Nat) (nval : β) (op : Nat → Nat → β → α → α)
+  [Inhabited α] : Array α :=
+  if cur > r then
+    arr
+  else
+    arrUpdate (arr.set! cur (op cur cur nval arr[cur]!)) (cur + 1) r nval op
+termination_by r + 1 - cur
+decreasing_by omega
+
+class stl (α : Type) (β : Type) [op_monoid : Monoid β] [AddMonoid α] [Inhabited α] where
+  stl_push : Nat → Nat → β → α → α
+  stl_ident : ∀ (l r : Nat) (val: α), stl_push l r 1 val = val
+  stl_distr : ∀ (l r : Nat) (val : α) (op₁ op₂ : β),
+    stl_push l r op₁ (stl_push l r op₂ val) = stl_push l r (op₂ * op₁) val
+  stl_push_ax (arr : Array α) (l r l₁ r₁ : Nat) (nval : β)
+  (hle : l ≤ r) (hle₁ : l₁ ≤ r₁) (hre : r < arr.size) (hl : l ≤ l₁) (hr : r₁ ≤ r) :
+  arrFold (arrUpdate arr l r nval stl_push) l₁ r₁ = stl_push l₁ r₁ nval (arrFold arr l₁ r₁)
+
+inductive st (α β : Type) [Monoid β] [AddMonoid α] [Inhabited α] [stl α β] : Type where
+| Leaf: α → β → Nat → st α β
+| Node: Nat → Nat → Nat → α → β → st α β → st α β → st α β
+
+variable {α β : Type} [Monoid β] [AddMonoid α] [Inhabited α] [sns : stl α β]
+
+@[grind]
+def getVal : st α β → α
+| .Leaf val _ _ => val
+| .Node _ _ _ val _ _ _ => val
+
+@[grind]
+def getLz : st α β → β
+| .Leaf _ lz _ => lz
+| .Node _ _ _ _ lz _ _ => lz
+
+@[reducible]
+def getBnds : st α β  → Nat × Nat
+| .Leaf _ _ i => (i, i)
+| .Node l _ r _ _ _ _ => (l, r)
+
+@[reducible]
+def validTree (arr : Array α) (tree : st α β) (lz : β) : Prop :=
+sns.stl_push l r (getLz tree * lz) (getVal tree) = arrFold arr (getBnds tree).1 (getBnds tree).2 ∧
 (match tree with
-| .Leaf _ _ => True
-| .Node l m r _ left right =>
+| .Leaf _ _ ind => ind < arr.size
+| .Node l m r _ lz₁ left right =>
   (l ≤ m ∧ m < r) ∧
   (getBnds left = (l, m) ∧ getBnds right = (m + 1, r)) ∧
-  (validTree arr left ∧ validTree arr right))
+  (validTree arr left (lz₁ * lz) ∧ validTree arr right (lz₁ * lz)))
+where
+  @[reducible]
+  l := (getBnds tree).1
+  @[reducible]
+  r := (getBnds tree).2
 
+
+attribute [grind]
+  stl.stl_ident stl.stl_distr stl.stl_push_ax
+  validTree.eq_def validTree.l validTree.r
+
+@[grind]
 lemma foldAdd (arr : Array α) (l m r : Nat) :
   l ≤ m → m ≤ r →
   arrFold arr l m + arrFold arr (m + 1) r = arrFold arr l r := by
@@ -79,102 +111,123 @@ lemma foldAdd (arr : Array α) (l m r : Nat) :
   simp
   rw [add_assoc]
 
-def buildTree (arr : Array α) (l r : Nat) : st α :=
-  if r < l then
-    .Leaf default 0
-  else
-    if l = r then
-      .Leaf arr[l]! l
-    else
-      let left := buildTree arr l ((l + r) / 2)
-      let right := buildTree arr ((l + r) / 2 + 1) r
-      .Node l ((l + r) / 2) r (getVal left + getVal right) left right
+omit [AddMonoid α] in
+lemma Array.get_set_b (arr : Array α) (val : α) (ind₁ ind₂ : Nat) (hind : ind₂ < arr.size) :
+  (arr.set! ind₁ val)[ind₂]! = if ind₁ = ind₂ then val else arr[ind₂]! := by grind
 
-lemma buildTreeValidGen (arr : Array α) (l r : Nat) (hlt : l ≤ r) :
-  ∀ k, r - l < k → validTree arr (buildTree arr l r) ∧ getBnds (buildTree arr l r) = (l, r) := by
+lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r) :
+  ∀ k, r - l ≤ k → ∀ i < arr.size,
+    if l ≤ i ∧ i ≤ r then
+      stl.stl_push i i nval arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]!
+    else arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]! := by
   intro k
-  induction k generalizing l r
-  { simp }
-  rename_i n ih
-  by_cases heq: r - l = n
-  { intros
-    rw [buildTree]
-    split
-    { omega }
-    split
-    { simp [validTree, getBnds, getVal, arrFold, *] }
-    simp [validTree]
-    repeat' constructor
-    { have ih₁ := ih l ((l + r) / 2) (by grind) (by omega)
-      have ih₂ := ih ((l + r) / 2 + 1) r (by grind) (by omega)
-      rw [getVal]
-      simp [getBnds]
-      rw [validTree.eq_def] at *
-      simp [ih₁, ih₂]
-      apply foldAdd <;> omega }
-    { grind }
-    { grind }
-    { have ih₁ := ih l ((l + r) / 2) (by grind) (by omega)
-      simp [ih₁] }
-    { have ih₁ := ih ((l + r) / 2 + 1) r (by grind) (by omega)
-      simp [ih₁] }
-    { have ih₁ := ih l ((l + r) / 2) (by grind) (by omega)
-      simp [ih₁] }
-    { have ih₁ := ih ((l + r) / 2 + 1) r (by grind) (by omega)
-      simp [ih₁] } }
-  grind
-
-lemma buildTreeValid (arr : Array α) (l r : Nat) (hlt : l ≤ r) :
-  validTree arr (buildTree arr l r) ∧ getBnds (buildTree arr l r) = (l, r) := by
-  apply buildTreeValidGen (k := r - l + 1) <;> grind
-
-def query (l r : Nat) : st α → α
-| .Leaf val ind =>
-  if ind < l ∨ r < ind then
-    0
-  else
-    val
-| .Node l₁ _ r₁ val left right =>
-  if l ≤ l₁ ∧ r₁ ≤ r then
-    val
-  else
-    let lres := query l r left
-    let rres := query l r right
-    lres + rres
-
-lemma queryCorrect (tree : st α) (l r : Nat) (arr : Array α) :
-  validTree arr tree → l ≤ r →
-  let ⟨l₁, r₁⟩ := getBnds tree
-  query l r tree = arrFold arr (max l l₁) (min r r₁) := by
-  induction tree
-  { simp [query, validTree, getVal, getBnds]
-    simp [arrFold]
+  induction k generalizing l r arr
+  { simp
+    unhygienic intros
+    have eq: l = r := by grind
+    rw [arrUpdate, arrUpdate]
     grind }
-  { rename_i l₁ m r₁ val left right il ir
-    intro hv le
-    simp [validTree] at hv
-    simp [hv, le] at il
-    simp [hv, le] at ir
-    simp [getBnds, query]
+  rename_i n hn
+  by_cases neqind: r - l ≤ n
+  { grind }
+  intro le i hi
+  have eqind : r - l = n + 1 := by omega
+  rw [arrUpdate, arrUpdate]
+  split_ifs with h₁ h₂ h₃ h₄ h₅
+  all_goals try omega
+  { by_cases hli: l + 1 ≤ i
+    { have elem: (arr.set! l (stl.stl_push i i nval arr[l]!))[i]! = arr[i]! := by
+        rw [Array.get_set_b]
+        split
+        { omega }
+        { simp }
+        omega
+      have hind :=
+        hn
+        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (l + 1) r (by grind) (by omega) (by omega) i (by grind)
+      rw [arrUpdate] at hind
+      have : l + 1 ≤ i ∧ i ≤ r := by omega
+      rw [if_pos this, if_neg h₃, Array.get_set_b] at hind
+      { rw [if_neg] at hind
+        { rw [hind] }
+        omega }
+      omega }
+    have leq: l = i := by omega
+    have hind :=
+        hn
+        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (l + 1) r (by grind) (by omega) (by omega) i (by grind)
+    rw [arrUpdate] at hind
+    simp [*] at hind
+    grind }
+  { by_cases hli: i < l
+    { have hind := hn
+        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (l + 1) r (by grind) (by omega) (by omega) i (by grind)
+      have : ¬(l + 1 ≤ i ∧ i ≤ r) := by omega
+      rw [if_neg this, arrUpdate, if_neg h₅] at hind
+      rw [←hind]
+      rw [Array.get_set_b]
+      { split
+        { omega }
+        simp }
+      { omega } }
+    by_cases hri: r < i
+    { have hind := hn
+        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (l + 1) r (by grind) (by omega) (by omega) i (by grind)
+      have : ¬(l + 1 ≤ i ∧ i ≤ r) := by omega
+      rw [if_neg this, arrUpdate, if_neg h₅] at hind
+      rw [←hind]
+      rw [Array.get_set_b]
+      { split
+        { omega }
+        simp }
+      { omega } }
+    omega }
+
+lemma arrUpdateLemma (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r) :
+  ∀ i < arr.size,
+    if l ≤ i ∧ i ≤ r then
+      stl.stl_push i i nval arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]!
+    else arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]! :=
+    arrUpdateLemmaGen arr l r nval hr hl (r - l + 1) (by omega)
+
+lemma arrUpdateSz (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r) :
+  (arrUpdate arr l r nval sns.stl_push).size = arr.size := by
+    rw [arrUpdate]
     split_ifs with h
-    { rw [getBnds, getVal] at hv
-      simp at hv
-      grind }
-    simp [il, ir]
-    by_cases hint: m + 1 ≤ r ∧ l ≤ m
-    { simp at h
-      have : min r m + 1 = max l (m + 1) := by grind
-      rw [←this]
-      apply foldAdd <;> grind }
-    simp at hint
-    by_cases hl₁: m + 1 ≤ r
-    { have lm: max l l₁ = l ∧ min r m = m ∧ max l (m + 1) = l := by grind
-      simp [lm]
-      rw [arrFold]
-      split_ifs with h₁ h₂ <;> try omega
-      simp }
-    have lm: min r m = r ∧ max l (m + 1) = m + 1 ∧ min r r₁ = r := by grind
-    simp [lm]
-    nth_rw 2 [arrFold]
-    split_ifs
-    simp }
+    { simp }
+    rw [arrUpdate]
+    split_ifs with h₁
+    { grind }
+    have prev := arrUpdateSz
+      (arr.set! l (stl.stl_push l l nval arr[l]!)) (l + 1) r nval
+      (by grind) (by omega)
+    rw [arrUpdate] at prev
+    grind
+
+attribute [grind =] mul_assoc
+
+@[grind]
+lemma arrUpdateTree (arr : Array α) (tree : st α β) (l r l₁ r₁ : Nat) (nval prev : β)
+  (ht : validTree arr tree prev)
+  (hle : l ≤ r) (hre : r < arr.size) (hl : l ≤ l₁) (hr : r₁ ≤ r) (hb : getBnds tree = ⟨l₁, r₁⟩) :
+  validTree (arrUpdate arr l r nval sns.stl_push) tree (prev * nval) := by
+  induction tree generalizing l₁ r₁ prev with
+  | Leaf val lz ind =>
+    simp [validTree] at *
+    have arr_lem := arrUpdateLemma arr l r nval (by omega) hle ind (by omega)
+    grind [arrFold, arrUpdateSz]
+  | Node l₁ m r₁ val lz₁ left right =>
+    grind
+
+theorem arrFoldExt (arr₁ arr₂ : Array α) (l r : Nat) (h : arr₁ = arr₂)
+  : arrFold arr₁ l r = arrFold arr₂ l r := by simp [h]
+
+@[reducible]
+def depth : st α β → Nat
+| .Leaf _ _ _ => 0
+| .Node _ _ _ _ _ left right =>
+  max (depth left) (depth right) + 1
