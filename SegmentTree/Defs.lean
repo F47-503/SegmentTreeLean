@@ -115,11 +115,13 @@ omit [AddMonoid α] in
 lemma Array.get_set_b (arr : Array α) (val : α) (ind₁ ind₂ : Nat) (hind : ind₂ < arr.size) :
   (arr.set! ind₁ val)[ind₂]! = if ind₁ = ind₂ then val else arr[ind₂]! := by grind
 
-lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r) :
+omit [stl α β] [Monoid β] [AddMonoid α] in
+lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r)
+  (op : Nat → Nat → β → α → α) :
   ∀ k, r - l ≤ k → ∀ i < arr.size,
     if l ≤ i ∧ i ≤ r then
-      stl.stl_push i i nval arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]!
-    else arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]! := by
+      op i i nval arr[i]! = (arrUpdate arr l r nval op)[i]!
+    else arr[i]! = (arrUpdate arr l r nval op)[i]! := by
   intro k
   induction k generalizing l r arr
   { simp
@@ -136,7 +138,7 @@ lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.s
   split_ifs with h₁ h₂ h₃ h₄ h₅
   all_goals try omega
   { by_cases hli: l + 1 ≤ i
-    { have elem: (arr.set! l (stl.stl_push i i nval arr[l]!))[i]! = arr[i]! := by
+    { have elem: (arr.set! l (op i i nval arr[l]!))[i]! = arr[i]! := by
         rw [Array.get_set_b]
         split
         { omega }
@@ -144,7 +146,7 @@ lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.s
         omega
       have hind :=
         hn
-        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (arr.set! l (op l l nval arr[l]!))
         (l + 1) r (by grind) (by omega) (by omega) i (by grind)
       rw [arrUpdate] at hind
       have : l + 1 ≤ i ∧ i ≤ r := by omega
@@ -156,14 +158,14 @@ lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.s
     have leq: l = i := by omega
     have hind :=
         hn
-        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (arr.set! l (op l l nval arr[l]!))
         (l + 1) r (by grind) (by omega) (by omega) i (by grind)
     rw [arrUpdate] at hind
     simp [*] at hind
     grind }
   { by_cases hli: i < l
     { have hind := hn
-        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (arr.set! l (op l l nval arr[l]!))
         (l + 1) r (by grind) (by omega) (by omega) i (by grind)
       have : ¬(l + 1 ≤ i ∧ i ≤ r) := by omega
       rw [if_neg this, arrUpdate, if_neg h₅] at hind
@@ -175,7 +177,7 @@ lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.s
       { omega } }
     by_cases hri: r < i
     { have hind := hn
-        (arr.set! l (stl.stl_push l l nval arr[l]!))
+        (arr.set! l (op l l nval arr[l]!))
         (l + 1) r (by grind) (by omega) (by omega) i (by grind)
       have : ¬(l + 1 ≤ i ∧ i ≤ r) := by omega
       rw [if_neg this, arrUpdate, if_neg h₅] at hind
@@ -187,12 +189,14 @@ lemma arrUpdateLemmaGen (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.s
       { omega } }
     omega }
 
-lemma arrUpdateLemma (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r) :
+omit [stl α β] [Monoid β] [AddMonoid α] in
+lemma arrUpdateLemma (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r)
+  (op : Nat → Nat → β → α → α) :
   ∀ i < arr.size,
     if l ≤ i ∧ i ≤ r then
-      stl.stl_push i i nval arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]!
-    else arr[i]! = (arrUpdate arr l r nval sns.stl_push)[i]! :=
-    arrUpdateLemmaGen arr l r nval hr hl (r - l + 1) (by omega)
+      op i i nval arr[i]! = (arrUpdate arr l r nval op)[i]!
+    else arr[i]! = (arrUpdate arr l r nval op)[i]! :=
+    arrUpdateLemmaGen arr l r nval hr hl op (r - l + 1) (by omega)
 
 lemma arrUpdateSz (arr : Array α) (l r : Nat) (nval : β) (hr : r < arr.size) (hl : l ≤ r) :
   (arrUpdate arr l r nval sns.stl_push).size = arr.size := by
@@ -218,7 +222,7 @@ lemma arrUpdateTree (arr : Array α) (tree : st α β) (l r l₁ r₁ : Nat) (nv
   induction tree generalizing l₁ r₁ prev with
   | Leaf val lz ind =>
     simp [validTree] at *
-    have arr_lem := arrUpdateLemma arr l r nval (by omega) hle ind (by omega)
+    have arr_lem := arrUpdateLemma arr l r nval (by omega) hle stl.stl_push ind (by omega)
     grind [arrFold, arrUpdateSz]
   | Node l₁ m r₁ val lz₁ left right =>
     grind
